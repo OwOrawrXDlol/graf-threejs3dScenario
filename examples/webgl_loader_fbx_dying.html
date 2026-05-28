@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgl - FBX loader - Blood Red Texture</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+		<link type="text/css" rel="stylesheet" href="main.css">
+	</head>
+
+	<body>
+		<div id="info">
+			<a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> - FBXLoader - Blood Red Texture<br />
+			Character and animation from <a href="https://www.mixamo.com/" target="_blank" rel="noopener">Mixamo</a>
+		</div>
+
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.module.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+
+		<script type="module">
+
+			import * as THREE from 'three';
+
+			import Stats from 'three/addons/libs/stats.module.js';
+
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+			import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+			// ---------------------------------------------------------------------
+			import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+			import { Audio, AudioListener, AudioLoader } from 'three';
+			// ---------------------------------------------------------------------
+			const manager = new THREE.LoadingManager();
+			const textureLoader = new THREE.TextureLoader( manager );
+
+			let camera, scene, renderer, stats, object, loader;
+			let mixer;
+
+			// CORRECCIÓN 1: Reemplazar THREE.Timer por THREE.Clock
+			const clock = new THREE.Clock();
+
+			const params = {
+				asset: 'Dying'
+			};
+
+			// Carga de la textura única
+			const bloodTexture = textureLoader.load( 'models/textures/blood.jpg' );
+			const floorTexture = textureLoader.load( 'models/textures/piso.jpg' ); 
+			floorTexture.colorSpace = THREE.SRGBColorSpace;
+			floorTexture.wrapS = floorTexture.wrapT = THREE.RepeatWrapping; 
+			floorTexture.repeat.set( 20, 20 ); // Esto hace que la imagen se repita 20 veces en cada eje
+
+
+			// Material estándar para aplicar la textura sin brillo tipo "glow"
+			const bloodMaterial = new THREE.MeshStandardMaterial( {
+				map: bloodTexture,
+				roughness: 0.4, // Equilibrio entre mate y brillo cerámico
+				metalness: 0.1
+			} );
+
+			init();
+
+			function init() {
+
+				const container = document.createElement( 'div' );
+				document.body.appendChild( container );
+
+				camera = new THREE.PerspectiveCamera( 45, window.innerWidth / window.innerHeight, 1, 2000 );
+				camera.position.set( 100, 200, 300 );
+
+				scene = new THREE.Scene();
+				// --- RESTAURACIÓN DEL ESCENARIO ORIGINAL ---
+				scene.background = new THREE.Color( 0xa0a0a0 );
+				scene.fog = new THREE.Fog( 0xa0a0a0, 200, 1000 );
+
+				// --- ILUMINACIÓN MEJORADA (MÁS BRILLO SIN OSCURECER) ---
+				const hemiLight = new THREE.HemisphereLight( 0xffffff, 0x444444, 4 ); 
+				hemiLight.position.set( 0, 200, 0 );
+				scene.add( hemiLight );
+
+				const dirLight = new THREE.DirectionalLight( 0xffffff, 5 );
+				dirLight.position.set( 0, 200, 100 );
+				dirLight.castShadow = true;
+				dirLight.shadow.camera.top = 180;
+				dirLight.shadow.camera.bottom = - 100;
+				dirLight.shadow.camera.left = - 120;
+				dirLight.shadow.camera.right = 120;
+				scene.add( dirLight );
+
+				const rgbeLoader = new RGBELoader();
+				rgbeLoader.load('models/rgbe/cambridge_4k.hdr', function (texture) {
+					texture.mapping = THREE.EquirectangularReflectionMapping;
+					scene.background = texture;
+					scene.environment = texture;
+				});
+
+				const listener = new THREE.AudioListener();
+				camera.add(listener);
+
+				const sound = new THREE.Audio(listener);
+				const audioLoader = new THREE.AudioLoader();
+
+				audioLoader.load('models/rgbe/death.mp3', function (buffer) {
+					console.log("Audio cargado exitosamente. Esperando clic para reproducir...");
+					sound.setBuffer(buffer);
+					sound.setLoop(true);
+					sound.setVolume(0.5);
+					
+					// IMPORTANTE: Quitamos el sound.play() de aquí adentro
+				});
+
+				// --- AGREGA ESTE BLOQUE DE CÓDIGO ---
+				// Escuchamos un clic en la pantalla para desbloquear y reproducir el audio
+				window.addEventListener('click', function() {
+					// Si el audio ya cargó pero no se está reproduciendo, lo iniciamos
+					if (sound.buffer && !sound.isPlaying) {
+						sound.play();
+					}
+				});
+				// --------------------------------------------------------------
+
+				// ground
+				const floorMaterial = new THREE.MeshStandardMaterial({ 
+					map: floorTexture, // Asignamos la textura cargada
+					roughness: 1,    // Ajusta qué tan "mate" se ve el piso
+					metalness: 0.2,
+					depthWrite: false,
+					fog: false
+				});
+
+				const mesh = new THREE.Mesh( new THREE.PlaneGeometry( 2000, 2000 ), floorMaterial );
+				mesh.rotation.x = - Math.PI / 2;
+				mesh.receiveShadow = true;
+				scene.add( mesh );
+
+				const grid = new THREE.GridHelper( 2000, 20, 0x000000, 0x000000 );
+				grid.material.opacity = 0.2;
+				grid.material.transparent = true;
+				scene.add( grid );
+			
+				loader = new FBXLoader( manager );
+				loadAsset( params.asset );
+
+				renderer = new THREE.WebGLRenderer( { antialias: true } );
+				renderer.setPixelRatio( window.devicePixelRatio );
+				renderer.setSize( window.innerWidth, window.innerHeight );
+				renderer.setAnimationLoop( animate );
+				renderer.shadowMap.enabled = true;
+				container.appendChild( renderer.domElement );
+
+				const controls = new OrbitControls( camera, renderer.domElement );
+				controls.target.set( 0, 100, 0 );
+				controls.update();
+
+				window.addEventListener( 'resize', onWindowResize );
+
+				// stats
+				stats = new Stats();
+				container.appendChild( stats.dom );
+
+			}
+
+			function loadAsset( asset ) {
+
+				loader.load( 'models/fbx/' + asset + '.fbx', function ( group ) {
+
+					if ( object ) scene.remove( object );
+
+					object = group;
+
+					if ( object.animations && object.animations.length ) {
+
+						mixer = new THREE.AnimationMixer( object );
+
+						const action = mixer.clipAction( object.animations[ 0 ] );
+						action.play();
+
+					} else {
+
+						mixer = null;
+
+					}
+
+					object.traverse( function ( child ) {
+
+						if ( child.isMesh ) {
+
+							child.castShadow = true;
+							child.receiveShadow = true;
+
+							// Aplicar únicamente la textura sobre el material
+							child.material = bloodMaterial;
+
+						}
+
+					} );
+
+					scene.add( object );
+
+				} );
+
+			}
+
+			function onWindowResize() {
+
+				camera.aspect = window.innerWidth / window.innerHeight;
+				camera.updateProjectionMatrix();
+
+				renderer.setSize( window.innerWidth, window.innerHeight );
+
+			}
+
+			function animate() {
+
+				// CORRECCIÓN 2: Usar el método getDelta() del reloj en lugar de timer
+				const delta = clock.getDelta();
+
+				if ( mixer ) mixer.update( delta );
+
+				renderer.render( scene, camera );
+
+				stats.update();
+
+			}
+
+		</script>
+
+	</body>
+</html>
